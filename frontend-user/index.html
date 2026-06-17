@@ -18,7 +18,7 @@
         --border-color: rgba(255, 255, 255, 0.1);
         --glass-bg: rgba(255, 255, 255, 0.1);
         --glass-border: rgba(255, 255, 255, 0.2);
-        
+
         /* Tetromino Colors with Glow */
         --color-I: #00f0f0;
         --color-O: #f0f000;
@@ -361,7 +361,7 @@
           justify-content: center;
           align-items: center;
         }
-        
+
         .next-cell {
           width: 12px;
           height: 12px;
@@ -384,7 +384,7 @@
           width: 100%;
         }
 
-        /* Hide desktop controls info/next piece on mobile to save space if needed, 
+        /* Hide desktop controls info/next piece on mobile to save space if needed,
            or style compact. Let's keep Next piece but hide Controls text */
         .controls.panel {
           display: none;
@@ -572,8 +572,6 @@
       // Global Error Handling for Robustness
       window.onerror = function (message, source, lineno, colno, error) {
         console.error("Game Error:", message, "at", source, ":", lineno);
-        // In a real app, this might show a toast to the user
-        // For this game, we log to console to allow debugging without breaking UI
         return false;
       };
 
@@ -589,11 +587,11 @@
     </script>
     <script>
       /**
-       * Tetris Game Logic
+       * Tetris Game - Engine & Renderer Separation
        */
       const ROWS = 20;
       const COLS = 10;
-      const BLOCK_SIZE = 30; // Matches CSS assumption mostly, but used for logic if needed
+      const BLOCK_SIZE = 30;
 
       const TETROMINOS = {
         I: {
@@ -654,8 +652,10 @@
         },
       };
 
-      class Tetris {
-        constructor() {
+      // --- Engine: Pure State & Logic ---
+
+      class TetrisEngine {
+        constructor(callbacks) {
           this.board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
           this.score = 0;
           this.level = 1;
@@ -663,126 +663,21 @@
           this.gameOver = false;
           this.paused = false;
           this.gameStarted = false;
-
-          this.gridElement = document.getElementById("gameBoard");
-          this.scoreElement = document.getElementById("scoreDisplay");
-          this.levelElement = document.getElementById("levelDisplay");
-          this.nextElement = document.getElementById("nextPieceDisplay");
-
-          this.cells = []; // 2D array of DOM elements
-
           this.currentPiece = null;
           this.nextPiece = null;
           this.dropInterval = 1000;
-          this.lastTime = 0;
-          this.animationId = null;
+          this.callbacks = callbacks;
 
-          // Input handling state
-          this.moveInterval = null;
-
-          this.initGrid();
-          this.generatePiece(); // Prepare first pieces
           this.generatePiece();
-
-          this.bindEvents();
-        }
-
-        initGrid() {
-          // Clear except overlays
-          const overlays = document.querySelectorAll(".overlay");
-          this.gridElement.innerHTML = "";
-          overlays.forEach((o) => this.gridElement.appendChild(o));
-
-          this.cells = [];
-          for (let r = 0; r < ROWS; r++) {
-            const row = [];
-            for (let c = 0; c < COLS; c++) {
-              const cell = document.createElement("div");
-              cell.classList.add("cell");
-              this.gridElement.appendChild(cell);
-              row.push(cell);
-            }
-            this.cells.push(row);
-          }
-        }
-
-        bindEvents() {
-          document.addEventListener("keydown", (e) => {
-            if (this.gameOver || !this.gameStarted) {
-              // Allow space to start
-              if (e.code === "Space" && !this.gameStarted && !this.gameOver) {
-                this.start();
-              }
-              return;
-            }
-
-            if (this.paused) {
-              if (e.code === "KeyP") this.togglePause();
-              return;
-            }
-
-            switch (e.code) {
-              case "ArrowLeft":
-                this.move(-1, 0);
-                break;
-              case "ArrowRight":
-                this.move(1, 0);
-                break;
-              case "ArrowUp":
-                this.rotate();
-                break;
-              case "ArrowDown":
-                this.move(0, 1);
-                break;
-              case "Space":
-                this.hardDrop();
-                break;
-              case "KeyP":
-                this.togglePause();
-                break;
-            }
-          });
+          this.generatePiece();
         }
 
         // --- Piece Logic ---
-
-        startMoveLeft(e) { if(e) e.preventDefault(); this.startMove(-1); }
-        startMoveRight(e) { if(e) e.preventDefault(); this.startMove(1); }
-        startSoftDrop(e) { if(e) e.preventDefault(); this.startDrop(); }
-        
-        startMove(dir) {
-             if (!this.gameStarted || this.paused || this.gameOver) return;
-             this.move(dir, 0);
-             this.moveInterval = setInterval(() => {
-                 this.move(dir, 0);
-             }, 100);
-        }
-
-        stopMove(e) {
-             if(e) e.preventDefault();
-             clearInterval(this.moveInterval);
-             this.moveInterval = null;
-        }
-
-        startDrop() {
-             if (!this.gameStarted || this.paused || this.gameOver) return;
-             this.move(0, 1);
-             this.moveInterval = setInterval(() => {
-                 this.move(0, 1);
-             }, 50);
-        }
-
-        stopSoftDrop(e) {
-            if(e) e.preventDefault();
-            clearInterval(this.moveInterval);
-            this.moveInterval = null;
-        }
 
         getRandomPiece() {
           const keys = Object.keys(TETROMINOS);
           const randKey = keys[Math.floor(Math.random() * keys.length)];
           const data = TETROMINOS[randKey];
-          // Clone the shape
           const shape = data.shape.map((row) => [...row]);
           return {
             shape,
@@ -798,90 +693,21 @@
           }
           this.currentPiece = this.nextPiece;
           this.nextPiece = this.getRandomPiece();
-          this.drawNextPiece();
+          this.callbacks.onNextPiece(this.nextPiece);
 
-          // Check spawn collision
           if (this.checkCollision(0, 0, this.currentPiece.shape)) {
             this.endGame();
           }
         }
 
-        drawNextPiece() {
-          this.nextElement.innerHTML = "";
-          const shape = this.nextPiece.shape;
-          
-          // 1. Calculate bounding box (Trim empty rows/cols)
-          let minR = shape.length, maxR = -1;
-          let minC = shape[0].length, maxC = -1;
+        // --- State Mutations ---
 
-          for(let r=0; r<shape.length; r++) {
-              for(let c=0; c<shape[0].length; c++) {
-                  if(shape[r][c]) {
-                      if(r < minR) minR = r;
-                      if(r > maxR) maxR = r;
-                      if(c < minC) minC = c;
-                      if(c > maxC) maxC = c;
-                  }
-              }
-          }
-
-          const h = maxR - minR + 1;
-          const w = maxC - minC + 1;
-
-          // 2. Create centered grid container
-          const grid = document.createElement('div');
-          grid.classList.add('next-piece-grid');
-          grid.style.gridTemplateColumns = `repeat(${w}, 1fr)`;
-          grid.style.gridTemplateRows = `repeat(${h}, 1fr)`;
-
-          // 3. Fill grid
-          for (let r = minR; r <= maxR; r++) {
-            for (let c = minC; c <= maxC; c++) {
-              const cell = document.createElement("div");
-              if (shape[r][c]) {
-                cell.classList.add("next-cell", this.nextPiece.color);
-              } else {
-                 // Empty placeholder to maintain grid shape if needed (though usually not for bounding box)
-                 // Actually for bounding box every cell in range matters? 
-                 // Tetrominos don't have holes in their bounding box usually, except maybe funny shapes.
-                 // Standard tetrominos are solid block clusters.
-                 // But wait, "T" has a hole in the top row corners (0,0)(0,2) if not trimmed? 
-                 // T is 
-                 // 0 1 0
-                 // 1 1 1
-                 // Bounding box is 2x3. 
-                 // (0,0) in bounding box is (minR, minC) -> original (0,0) which is 0.
-                 // So we need invisible cells for 0s inside bounding box.
-                 cell.style.visibility = 'hidden'; 
-              }
-              grid.appendChild(cell);
-            }
-          }
-          this.nextElement.appendChild(grid);
-        }
-
-        // --- Game Loop ---
-
-        start() {
-          if (this.gameStarted) return;
-          this.resetState();
+        beginGame() {
           this.gameStarted = true;
-          this.documentTitle = document.title;
-
-          document.getElementById("startOverlay").classList.add("hidden");
-          document.getElementById("gameOverOverlay").classList.add("hidden");
-
-          GameLogger.log("Game Started");
-          this.gameLoop();
         }
 
-        reset() {
-          this.gameOver = false;
-          this.gameStarted = false;
-          cancelAnimationFrame(this.animationId);
-          this.resetState();
-          this.initGrid(); // Rebuild DOM
-          this.start();
+        setPaused(value) {
+          this.paused = value;
         }
 
         resetState() {
@@ -890,37 +716,14 @@
           this.lines = 0;
           this.level = 1;
           this.dropInterval = 1000;
-          this.updateScore(0);
+          this.gameOver = false;
+          this.gameStarted = false;
+          this.paused = false;
+          this.callbacks.onScoreChange(0);
+          this.callbacks.onLevelChange(1);
 
           this.nextPiece = null;
-          this.generatePiece(); // Reset pieces
-        }
-
-        togglePause() {
-          if (!this.gameStarted || this.gameOver) return;
-          this.paused = !this.paused;
-          const overlay = document.getElementById("pauseOverlay");
-          if (this.paused) {
-            overlay.classList.remove("hidden");
-            cancelAnimationFrame(this.animationId);
-          } else {
-            overlay.classList.add("hidden");
-            this.lastTime = performance.now();
-            this.gameLoop();
-          }
-        }
-
-        gameLoop(time = 0) {
-          if (this.paused || this.gameOver) return;
-
-          const deltaTime = time - this.lastTime;
-          if (deltaTime > this.dropInterval) {
-            this.move(0, 1);
-            this.lastTime = time;
-          }
-
-          this.draw();
-          this.animationId = requestAnimationFrame(this.gameLoop.bind(this));
+          this.generatePiece();
         }
 
         // --- Movement & Collision ---
@@ -929,14 +732,13 @@
           if (!this.currentPiece || !this.gameStarted || this.paused || this.gameOver) return false;
           if (this.checkCollision(dx, dy, this.currentPiece.shape)) {
             if (dy > 0) {
-              // If moving down and hit something, lock piece
               this.lockPiece();
             }
             return false;
           }
           this.currentPiece.x += dx;
           this.currentPiece.y += dy;
-          this.draw();
+          this.callbacks.onDraw(this);
           return true;
         }
 
@@ -947,7 +749,6 @@
             shape.map((row) => row[index]).reverse()
           );
 
-          // Wall kick attempt (simple)
           if (!this.checkCollision(0, 0, newShape)) {
             this.currentPiece.shape = newShape;
           } else if (!this.checkCollision(-1, 0, newShape)) {
@@ -957,7 +758,7 @@
             this.currentPiece.x += 1;
             this.currentPiece.shape = newShape;
           }
-          this.draw();
+          this.callbacks.onDraw(this);
         }
 
         hardDrop() {
@@ -992,7 +793,6 @@
                 if (finalY >= 0) {
                   this.board[finalY][finalX] = this.currentPiece.color;
                 } else {
-                  // Game Over if locking above board
                   this.endGame();
                   return;
                 }
@@ -1016,12 +816,8 @@
 
           if (rowsToClear.length > 0) {
             linesCleared = rowsToClear.length;
-            this.animateClear(rowsToClear);
+            this.callbacks.onLinesClear(rowsToClear);
 
-            // Logic update after animation could go here, but doing instantly for simplicity
-            // and relying on visual fade
-
-            // Remove rows
             const newBoard = this.board.filter(
               (row, idx) => !rowsToClear.includes(idx)
             );
@@ -1030,7 +826,6 @@
             }
             this.board = newBoard;
 
-            // Score logic (Nintendo scoring system)
             const scores = [0, 40, 100, 300, 1200];
             this.updateScore(scores[linesCleared] * this.level);
 
@@ -1038,71 +833,23 @@
             if (this.lines >= this.level * 10) {
               this.level++;
               this.dropInterval = Math.max(100, 1000 - (this.level - 1) * 100);
-              this.levelElement.textContent = this.level;
+              this.callbacks.onLevelChange(this.level);
             }
           }
         }
 
-        animateClear(rowIndices) {
-          // Add class to DOM elements for these rows
-          rowIndices.forEach((idx) => {
-            this.cells[idx].forEach((cell) =>
-              cell.classList.add("clearing-row")
-            );
-          });
-
-          // Shake screen
-          this.gridElement.classList.add("shake");
-          setTimeout(() => this.gridElement.classList.remove("shake"), 200);
-        }
-
         updateScore(points) {
           this.score += points;
-          this.scoreElement.textContent = this.score;
+          this.callbacks.onScoreChange(this.score);
         }
 
         endGame() {
           this.gameOver = true;
           this.gameStarted = false;
-          document.getElementById("finalScore").textContent = this.score;
-          document.getElementById("gameOverOverlay").classList.remove("hidden");
+          this.callbacks.onGameOver(this.score);
         }
 
-        // --- Rendering ---
-
-        draw() {
-          // Clear board visually (keep ghost/active clear)
-          for (let r = 0; r < ROWS; r++) {
-            for (let c = 0; c < COLS; c++) {
-              const cell = this.cells[r][c];
-              // Retain classes if part of solidified board, else clear
-              const blockType = this.board[r][c];
-              cell.className = "cell"; // reset
-              if (blockType) {
-                cell.classList.add(blockType, "filled");
-              }
-            }
-          }
-
-          if (!this.currentPiece) return;
-
-          // Draw Ghost
-          const ghostY = this.getGhostY();
-          this.drawPieceShape(
-            this.currentPiece.x,
-            ghostY,
-            this.currentPiece.shape,
-            "ghost"
-          );
-
-          // Draw Active Piece
-          this.drawPieceShape(
-            this.currentPiece.x,
-            this.currentPiece.y,
-            this.currentPiece.shape,
-            this.currentPiece.color
-          );
-        }
+        // --- Computed ---
 
         getGhostY() {
           let y = this.currentPiece.y;
@@ -1116,6 +863,71 @@
             y++;
           }
           return y;
+        }
+      }
+
+      // --- Renderer: DOM & Visual ---
+
+      class TetrisRenderer {
+        constructor() {
+          this.gridElement = document.getElementById("gameBoard");
+          this.scoreElement = document.getElementById("scoreDisplay");
+          this.levelElement = document.getElementById("levelDisplay");
+          this.nextElement = document.getElementById("nextPieceDisplay");
+          this.cells = [];
+          this.initGrid();
+        }
+
+        // --- Grid Initialization ---
+
+        initGrid() {
+          const overlays = document.querySelectorAll(".overlay");
+          this.gridElement.innerHTML = "";
+          overlays.forEach((o) => this.gridElement.appendChild(o));
+
+          this.cells = [];
+          for (let r = 0; r < ROWS; r++) {
+            const row = [];
+            for (let c = 0; c < COLS; c++) {
+              const cell = document.createElement("div");
+              cell.classList.add("cell");
+              this.gridElement.appendChild(cell);
+              row.push(cell);
+            }
+            this.cells.push(row);
+          }
+        }
+
+        // --- Board Rendering ---
+
+        draw(engine) {
+          for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+              const cell = this.cells[r][c];
+              const blockType = engine.board[r][c];
+              cell.className = "cell";
+              if (blockType) {
+                cell.classList.add(blockType, "filled");
+              }
+            }
+          }
+
+          if (!engine.currentPiece) return;
+
+          const ghostY = engine.getGhostY();
+          this.drawPieceShape(
+            engine.currentPiece.x,
+            ghostY,
+            engine.currentPiece.shape,
+            "ghost"
+          );
+
+          this.drawPieceShape(
+            engine.currentPiece.x,
+            engine.currentPiece.y,
+            engine.currentPiece.shape,
+            engine.currentPiece.color
+          );
         }
 
         drawPieceShape(x, y, shape, type) {
@@ -1131,7 +943,6 @@
                   boardX < COLS
                 ) {
                   const cell = this.cells[boardY][boardX];
-                  // Don't overwrite filled blocks (shouldn't happen if logic correct)
                   if (!cell.classList.contains("filled")) {
                     cell.classList.add(type);
                     if (type !== "ghost") cell.classList.add("filled");
@@ -1142,28 +953,234 @@
           }
         }
 
-        // --- Mobile Touch Utilities ---
-        startMoveLeft() {
-          this.stopMove();
-          this.move(-1, 0);
-          this.moveInterval = setInterval(() => this.move(-1, 0), 100);
+        // --- Sidebar Rendering ---
+
+        drawNextPiece(piece) {
+          this.nextElement.innerHTML = "";
+          const shape = piece.shape;
+
+          let minR = shape.length, maxR = -1;
+          let minC = shape[0].length, maxC = -1;
+
+          for(let r=0; r<shape.length; r++) {
+            for(let c=0; c<shape[0].length; c++) {
+              if(shape[r][c]) {
+                if(r < minR) minR = r;
+                if(r > maxR) maxR = r;
+                if(c < minC) minC = c;
+                if(c > maxC) maxC = c;
+              }
+            }
+          }
+
+          const h = maxR - minR + 1;
+          const w = maxC - minC + 1;
+
+          const grid = document.createElement('div');
+          grid.classList.add('next-piece-grid');
+          grid.style.gridTemplateColumns = `repeat(${w}, 1fr)`;
+          grid.style.gridTemplateRows = `repeat(${h}, 1fr)`;
+
+          for (let r = minR; r <= maxR; r++) {
+            for (let c = minC; c <= maxC; c++) {
+              const cell = document.createElement("div");
+              if (shape[r][c]) {
+                cell.classList.add("next-cell", piece.color);
+              } else {
+                cell.style.visibility = 'hidden';
+              }
+              grid.appendChild(cell);
+            }
+          }
+          this.nextElement.appendChild(grid);
         }
-        startMoveRight() {
-          this.stopMove();
-          this.move(1, 0);
-          this.moveInterval = setInterval(() => this.move(1, 0), 100);
+
+        updateScoreDisplay(score) {
+          this.scoreElement.textContent = score;
         }
-        stopMove() {
+
+        updateLevelDisplay(level) {
+          this.levelElement.textContent = level;
+        }
+
+        // --- Animations ---
+
+        animateClear(rowIndices) {
+          rowIndices.forEach((idx) => {
+            this.cells[idx].forEach((cell) =>
+              cell.classList.add("clearing-row")
+            );
+          });
+
+          this.gridElement.classList.add("shake");
+          setTimeout(() => this.gridElement.classList.remove("shake"), 200);
+        }
+
+        // --- Overlay Management ---
+
+        hideStartOverlay() {
+          document.getElementById("startOverlay").classList.add("hidden");
+        }
+
+        hideGameOverOverlay() {
+          document.getElementById("gameOverOverlay").classList.add("hidden");
+        }
+
+        showGameOverOverlay(score) {
+          document.getElementById("finalScore").textContent = score;
+          document.getElementById("gameOverOverlay").classList.remove("hidden");
+        }
+
+        showPauseOverlay() {
+          document.getElementById("pauseOverlay").classList.remove("hidden");
+        }
+
+        hidePauseOverlay() {
+          document.getElementById("pauseOverlay").classList.add("hidden");
+        }
+      }
+
+      // --- Game: Controller (Flow & Input) ---
+
+      class Tetris {
+        constructor() {
+          this.renderer = new TetrisRenderer();
+          this.engine = new TetrisEngine({
+            onDraw: (engine) => this.renderer.draw(engine),
+            onScoreChange: (score) => this.renderer.updateScoreDisplay(score),
+            onLevelChange: (level) => this.renderer.updateLevelDisplay(level),
+            onNextPiece: (piece) => this.renderer.drawNextPiece(piece),
+            onLinesClear: (rows) => this.renderer.animateClear(rows),
+            onGameOver: (score) => this.renderer.showGameOverOverlay(score),
+          });
+
+          this.lastTime = 0;
+          this.animationId = null;
+          this.moveInterval = null;
+
+          this.bindEvents();
+        }
+
+        // --- Flow Control ---
+
+        start() {
+          if (this.engine.gameStarted) return;
+          this.engine.resetState();
+          this.engine.beginGame();
+          this.renderer.hideStartOverlay();
+          this.renderer.hideGameOverOverlay();
+          GameLogger.log("Game Started");
+          this.gameLoop();
+        }
+
+        reset() {
+          cancelAnimationFrame(this.animationId);
+          this.engine.resetState();
+          this.renderer.initGrid();
+          this.start();
+        }
+
+        togglePause() {
+          if (!this.engine.gameStarted || this.engine.gameOver) return;
+          this.engine.setPaused(!this.engine.paused);
+          if (this.engine.paused) {
+            this.renderer.showPauseOverlay();
+            cancelAnimationFrame(this.animationId);
+          } else {
+            this.renderer.hidePauseOverlay();
+            this.lastTime = performance.now();
+            this.gameLoop();
+          }
+        }
+
+        gameLoop(time = 0) {
+          if (this.engine.paused || this.engine.gameOver) return;
+
+          const deltaTime = time - this.lastTime;
+          if (deltaTime > this.engine.dropInterval) {
+            this.engine.move(0, 1);
+            this.lastTime = time;
+          }
+
+          this.renderer.draw(this.engine);
+          this.animationId = requestAnimationFrame(this.gameLoop.bind(this));
+        }
+
+        // --- Input Handling ---
+
+        startMoveLeft(e) { if(e) e.preventDefault(); this.startMove(-1); }
+        startMoveRight(e) { if(e) e.preventDefault(); this.startMove(1); }
+        startSoftDrop(e) { if(e) e.preventDefault(); this.startDrop(); }
+
+        startMove(dir) {
+          if (!this.engine.gameStarted || this.engine.paused || this.engine.gameOver) return;
+          this.engine.move(dir, 0);
+          this.moveInterval = setInterval(() => {
+            this.engine.move(dir, 0);
+          }, 100);
+        }
+
+        stopMove(e) {
+          if(e) e.preventDefault();
           clearInterval(this.moveInterval);
+          this.moveInterval = null;
         }
-        startSoftDrop() {
-          this.stopSoftDrop();
-          this.move(0, 1);
-          this.moveInterval = setInterval(() => this.move(0, 1), 50);
+
+        startDrop() {
+          if (!this.engine.gameStarted || this.engine.paused || this.engine.gameOver) return;
+          this.engine.move(0, 1);
+          this.moveInterval = setInterval(() => {
+            this.engine.move(0, 1);
+          }, 50);
         }
-        stopSoftDrop() {
+
+        stopSoftDrop(e) {
+          if(e) e.preventDefault();
           clearInterval(this.moveInterval);
+          this.moveInterval = null;
         }
+
+        bindEvents() {
+          document.addEventListener("keydown", (e) => {
+            if (this.engine.gameOver || !this.engine.gameStarted) {
+              if (e.code === "Space" && !this.engine.gameStarted && !this.engine.gameOver) {
+                this.start();
+              }
+              return;
+            }
+
+            if (this.engine.paused) {
+              if (e.code === "KeyP") this.togglePause();
+              return;
+            }
+
+            switch (e.code) {
+              case "ArrowLeft":
+                this.engine.move(-1, 0);
+                break;
+              case "ArrowRight":
+                this.engine.move(1, 0);
+                break;
+              case "ArrowUp":
+                this.engine.rotate();
+                break;
+              case "ArrowDown":
+                this.engine.move(0, 1);
+                break;
+              case "Space":
+                this.engine.hardDrop();
+                break;
+              case "KeyP":
+                this.togglePause();
+                break;
+            }
+          });
+        }
+
+        // --- Delegated Actions ---
+
+        rotate() { this.engine.rotate(); }
+        hardDrop() { this.engine.hardDrop(); }
       }
 
       // Initialize
